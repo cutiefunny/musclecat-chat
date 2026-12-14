@@ -75,6 +75,7 @@ export default function TestSimulationPage() {
   const scrollViewportRef = useRef(null);
   const inputRef = useRef(null);
   const callStateRef = useRef({ category: null, expiresAt: 0 });
+  const listeningStateRef = useRef({ isListening: false, expiresAt: 0 });
 
   // Auto scroll to bottom
   useEffect(() => {
@@ -116,8 +117,17 @@ export default function TestSimulationPage() {
 
     const baseUrl = backendEnv === 'local' ? 'http://localhost:8787/api' : 'https://musclecat-hono.musclecat.workers.dev/api';
 
+    const activateListeningMode = () => {
+      listeningStateRef.current = { isListening: true, expiresAt: Date.now() + 60 * 1000 };
+    };
+
     // 0. 'call' 대기 상태 확인 (사장 제외, 1분 이내 다음 대답이면 무조건 /answer 호출)
     const isOwner = user?.uid === 'owner';
+    if (isOwner) {
+      // 사장님이 대답하면 리스닝 모드 OFF
+      listeningStateRef.current = { isListening: false, expiresAt: 0 };
+      callStateRef.current = { category: null, expiresAt: 0 };
+    }
     if (!isOwner && callStateRef.current.category === 'call') {
       if (Date.now() < callStateRef.current.expiresAt) {
         callStateRef.current = { category: null, expiresAt: 0 };
@@ -146,7 +156,49 @@ export default function TestSimulationPage() {
               callStateRef.current = { category: 'call', expiresAt: Date.now() + 60 * 1000 };
             }
 
-            if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
+            if (data && Array.isArray(data.products) && data.products.length > 0) {
+              const parsedProducts = [];
+              data.products.forEach(item => {
+                if (!item || typeof item !== 'object') return;
+                if ('name' in item && 'price' in item) {
+                  parsedProducts.push({
+                    name: item.name,
+                    price: item.price ? (String(item.price).includes('원') ? item.price : `${item.price}원`) : '',
+                    barcode: item.barcode || '',
+                    image: item.image || null,
+                    category: item.category || ''
+                  });
+                  return;
+                }
+                Object.entries(item).forEach(([key, val]) => {
+                  if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                  if (val && typeof val === 'object') {
+                    parsedProducts.push({
+                      name: key,
+                      price: val.price ? (String(val.price).includes('원') ? val.price : `${val.price}원`) : '',
+                      barcode: val.barcode || '',
+                      image: val.image || null,
+                      category: item.id || ''
+                    });
+                  }
+                });
+              });
+
+              if (parsedProducts.length > 0) {
+                setMessages(prev => [...prev, {
+                  id: (Date.now() + 1).toString(),
+                  sender: '근육고양이봇',
+                  uid: 'bot-01',
+                  authUid: 'bot-01',
+                  timestamp: new Date(),
+                  text: "",
+                  type: 'text',
+                  products: parsedProducts,
+                  productDisplayMode: data.productDisplayMode || 'price'
+                }]);
+                activateListeningMode();
+              }
+            } else if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
               const botMsg = {
                 id: (Date.now() + 1).toString(),
                 sender: '근육고양이봇',
@@ -157,6 +209,7 @@ export default function TestSimulationPage() {
                 type: 'text'
               };
               setMessages(prev => [...prev, botMsg]);
+              activateListeningMode();
             }
           }
         } catch (error) {
@@ -236,6 +289,7 @@ export default function TestSimulationPage() {
           }
 
           setMessages(prev => [...prev, botMsg]);
+          if (!isOwner) activateListeningMode();
         } else {
           // 실패 시 기본 멘트
           setMessages(prev => [...prev, {
@@ -263,50 +317,116 @@ export default function TestSimulationPage() {
       return;
     }
 
-    // 메시지에 "안녕", "?", "사장"이 포함된 경우 /answer API 호출 (사장님 제외)
-    if (!isOwner && (userText.includes('안녕') || userText.includes('?') || userText.includes('사장'))) {
-      const apiUrl = `${baseUrl}/answer`;
-      const requestBody = { prompt: userText };
+    // 메시지에 "안녕", "?", "사장"이 포함되었거나 리스닝 모드가 ON(1분 이내)인 경우 /answer API 호출 (사장님 제외)
+    if (!isOwner) {
+      const hasKeyword = userText.includes('안녕') || userText.includes('?') || userText.includes('사장');
+      let isListeningActive = false;
 
-      try {
-        const response = await fetch(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
-        });
+      if (!hasKeyword && listeningStateRef.current.isListening) {
+        if (Date.now() < listeningStateRef.current.expiresAt) {
+          isListeningActive = true;
+          activateListeningMode(); // 고객 대화 시 1분 타이머 갱신
+        } else {
+          listeningStateRef.current = { isListening: false, expiresAt: 0 };
+        }
+      }
 
-        if (response.ok) {
-          const data = await response.json();
-          setApiLog({
-            url: apiUrl,
-            method: 'POST',
-            request: requestBody,
-            response: data,
-            status: response.status,
-            timestamp: new Date().toLocaleTimeString()
-          });
-
-          if (data && data.category === 'call') {
-            callStateRef.current = { category: 'call', expiresAt: Date.now() + 60 * 1000 };
-          }
-
-          if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
-            const botMsg = {
-              id: (Date.now() + 1).toString(),
-              sender: '근육고양이봇',
-              uid: 'bot-01',
-              authUid: 'bot-01',
-              timestamp: new Date(),
-              text: data.answer.trim(),
-              type: 'text'
-            };
-            setMessages(prev => [...prev, botMsg]);
+      if (hasKeyword || isListeningActive) {
+        const apiUrl = `${baseUrl}/answer`;
+        const requestBody = { prompt: userText };
+        if (isListeningActive) {
+          const history = [
+            ...messages.filter(m => m && m.type === 'text' && m.text).map(m => ({ sender: m.sender || '손님', text: m.text })),
+            { sender: user?.displayName || '손님', text: userText }
+          ].slice(-10);
+          if (history.length > 0) {
+            requestBody.history = history;
           }
         }
-      } catch (error) {
-        console.error("Error calling /answer API in test:", error);
+
+        try {
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            setApiLog({
+              url: apiUrl,
+              method: 'POST',
+              request: requestBody,
+              response: data,
+              status: response.status,
+              timestamp: new Date().toLocaleTimeString()
+            });
+
+            if (data && data.category === 'call') {
+              callStateRef.current = { category: 'call', expiresAt: Date.now() + 60 * 1000 };
+            }
+
+            if (data && Array.isArray(data.products) && data.products.length > 0) {
+              const parsedProducts = [];
+              data.products.forEach(item => {
+                if (!item || typeof item !== 'object') return;
+                if ('name' in item && 'price' in item) {
+                  parsedProducts.push({
+                    name: item.name,
+                    price: item.price ? (String(item.price).includes('원') ? item.price : `${item.price}원`) : '',
+                    barcode: item.barcode || '',
+                    image: item.image || null,
+                    category: item.category || ''
+                  });
+                  return;
+                }
+                Object.entries(item).forEach(([key, val]) => {
+                  if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                  if (val && typeof val === 'object') {
+                    parsedProducts.push({
+                      name: key,
+                      price: val.price ? (String(val.price).includes('원') ? val.price : `${val.price}원`) : '',
+                      barcode: val.barcode || '',
+                      image: val.image || null,
+                      category: item.id || ''
+                    });
+                  }
+                });
+              });
+
+              if (parsedProducts.length > 0) {
+                setMessages(prev => [...prev, {
+                  id: (Date.now() + 1).toString(),
+                  sender: '근육고양이봇',
+                  uid: 'bot-01',
+                  authUid: 'bot-01',
+                  timestamp: new Date(),
+                  text: "",
+                  type: 'text',
+                  products: parsedProducts,
+                  productDisplayMode: data.productDisplayMode || 'price'
+                }]);
+                activateListeningMode();
+              }
+            } else if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
+              const botMsg = {
+                id: (Date.now() + 1).toString(),
+                sender: '근육고양이봇',
+                uid: 'bot-01',
+                authUid: 'bot-01',
+                timestamp: new Date(),
+                text: data.answer.trim(),
+                type: 'text'
+              };
+              setMessages(prev => [...prev, botMsg]);
+              activateListeningMode();
+            }
+          }
+        } catch (error) {
+          console.error("Error calling /answer API in test:", error);
+        }
+        return;
       }
-      return;
     }
   };
 
