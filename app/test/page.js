@@ -68,7 +68,7 @@ export default function TestSimulationPage() {
   const [newMessage, setNewMessage] = useState("");
   const [isBotActive, setIsBotActive] = useState(true);
   const [showConfig, setShowConfig] = useState(true);
-  const [backendEnv, setBackendEnv] = useState("local");
+  const [backendEnv, setBackendEnv] = useState(process.env.NODE_ENV === "production" ? "server" : "local");
   const [apiLog, setApiLog] = useState(null); // 💡 API 호출 로그 상태 추가
   const [selectedImageUrl, setSelectedImageUrl] = useState(null); // 💡 이미지 모달 상태 추가
 
