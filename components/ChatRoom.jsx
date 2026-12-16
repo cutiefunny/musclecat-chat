@@ -333,7 +333,7 @@ const ChatRoom = () => {
     }
 
     try {
-      await sendMessage(messageData);
+      await sendMessage(messageData, { isAdmin });
     } catch (error) {
       console.error("메시지 전송 실패:", error);
       // 전송 실패 시 재전송할 수 있도록 중복 방지 타임스탬프 초기화
