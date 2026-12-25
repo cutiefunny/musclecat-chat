@@ -13,6 +13,9 @@ setGlobalOptions({ region: "asia-northeast3" });
 
 initializeApp();
 
+// 백엔드 API 엔드포인트 설정
+const API_BASE_URL = process.env.API_BASE_URL || "https://musclecat-hono.musclecat.workers.dev/api";
+
 exports.handleNewMessage = onDocumentCreated("messages/{messageId}", async (event) => {
     const snapshot = event.data;
     if (!snapshot) {
@@ -21,13 +24,18 @@ exports.handleNewMessage = onDocumentCreated("messages/{messageId}", async (even
     }
     const newMessage = snapshot.data();
 
-    // 고객이 보낸 메시지일 때만 푸시 알림과 봇 응답 로직을 실행합니다.
+    // 고객이 보낸 메시지: 푸시 알림 + 봇 응답
     if (newMessage.uid === "customer") {
         console.log(`Customer message received. Triggering push notification and bot reply.`);
         await Promise.all([
             sendPushNotificationToOwner(newMessage),
             sendBotReply(newMessage, event.params.messageId)
         ]);
+    }
+    // 사장님이 보낸 메시지: 봇 응답만 실행 (본인에게 푸시 알림은 보내지 않음)
+    else if (newMessage.uid === "owner") {
+        console.log(`Owner message received. Triggering bot reply.`);
+        await sendBotReply(newMessage, event.params.messageId);
     }
 });
 
@@ -110,128 +118,222 @@ async function sendPushNotificationToOwner(message) {
 async function sendBotReply(message, messageId) {
     const db = getFirestore();
     const botStatusRef = db.doc("settings/bot");
+    const callStateRef = db.doc("settings/bot_call_state");
+    const listeningStateRef = db.doc("settings/bot_listening_state");
+
+    const activateListeningMode = async () => {
+        await listeningStateRef.set({
+            isListening: true,
+            expiresAt: Date.now() + 60 * 1000,
+            updatedAt: FieldValue.serverTimestamp()
+        });
+        console.log("Bot listening mode ON (1 minute).");
+    };
 
     try {
-        // 메시지에 "얼마" 또는 "가격"이라는 단어가 포함된 경우 제품 정보 API 호출 (봇 상태와 무관하게 항상 처리)
-        if (message.text && (message.text.includes('얼마') || message.text.includes('가격'))) {
-            console.log("Product inquiry detected ('얼마' or '가격'). Calling product info API...");
-            try {
-                const productResponse = await fetch('https://musclecat.co.kr/productinfo', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ prompt: message.text }),
-                });
-
-                if (productResponse.ok) {
-                    const productData = await productResponse.json();
-                    console.log("Product info API response received:", productData);
-
-                    if (productData) {
-                        // 텍스트 또는 이미지 메시지 저장
-                        const messageToSave = {
-                            sender: '근육고양이봇',
-                            uid: 'bot-01',
-                            authUid: 'bot-01',
-                            timestamp: FieldValue.serverTimestamp()
-                        };
-
-                        if (productData.products && Array.isArray(productData.products)) {
-                            messageToSave.products = productData.products; // 원본 배열 저장
-                            messageToSave.text = productData.text || ""; // 기본 문구 제거
-                            messageToSave.type = 'text';
-                        } else if (productData.text) {
-                            messageToSave.text = productData.text;
-                            messageToSave.type = 'text';
-                        }
-
-                        if (productData.image) {
-                            messageToSave.imageUrl = productData.image;
-                            // 💡 텍스트나 제품 목록이 있는 경우 'photo' 대신 'text' 타입을 유지하여 말풍선 내에 렌더링되게 함
-                            if (!messageToSave.text && !messageToSave.products) {
-                                messageToSave.type = 'photo';
-                            }
-                        }
-
-                        if (messageToSave.text || messageToSave.imageUrl || messageToSave.products) {
-                            await db.collection("messages").add(messageToSave);
-                            console.log("Product info message sent successfully.");
-                        }
-                    }
-                } else {
-                    console.error(`Product info API request failed with status ${productResponse.status}`);
-                }
-            } catch (error) {
-                console.error("Error calling product info API:", error);
-            }
-            return; // 제품 정보 응답 후 일반 봇 로직은 실행하지 않음
-        }
-
+        // 봇 ON 상태 확인 (OFF면 모든 봇 응답 중단)
         const docSnap = await botStatusRef.get();
-
         if (!docSnap.exists || docSnap.data().isActive === false) {
             console.log("Bot is disabled. No reply will be sent.");
             return;
         }
 
-        const messagesRef = db.collection("messages");
-        const recentMessagesQuery = messagesRef.orderBy("timestamp", "desc").limit(2);
-        const recentMessagesSnapshot = await recentMessagesQuery.get();
+        const isOwner = message.uid === 'owner' || message.senderEmail === 'cutiefunny@gmail.com';
 
-        // if (!recentMessagesSnapshot.empty) {
-        //     const previousMessages = recentMessagesSnapshot.docs.filter(doc => doc.id !== messageId);
-        //     if (previousMessages.length > 0 && previousMessages[0].data().uid === 'bot-01') {
-        //         console.log("The previous message was from the bot. Skipping bot reply.");
-        //         return;
-        //     }
-        // }
+        // 사장님이 대답하면 리스닝 모드 OFF (및 call 대기 상태도 해제)
+        if (isOwner) {
+            await Promise.all([
+                listeningStateRef.delete().catch(() => { }),
+                callStateRef.delete().catch(() => { })
+            ]);
+            console.log("Owner replied. Bot listening mode OFF.");
+        }
 
         if (message.type !== 'text' || !message.text) {
             console.log("Message is not a text type or has no content. Skipping bot reply.");
             return;
         }
 
-        console.log("Calling external bot API...");
-        let prompt = message.text;
-        const response = await fetch('https://musclecat.co.kr/generate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt }),
-        });
+        // 0. 'call' 대기 상태 확인 (사장 제외, 1분 이내 다음 대답이면 무조건 /answer 호출)
+        if (!isOwner) {
+            const callStateSnap = await callStateRef.get();
+            if (callStateSnap.exists) {
+                const callState = callStateSnap.data();
+                const expiresAt = callState.expiresAt || 0;
 
-        if (!response.ok) {
-            const errorBody = await response.text();
-            console.error(`Bot API request failed with status ${response.status}: ${errorBody}`);
-            throw new Error(`Bot API request failed with status ${response.status}`);
+                if (callState.category === 'call' && Date.now() < expiresAt) {
+                    console.log("Active 'call' state detected. Forwarding user reply to /answer with category: 'call'...");
+                    // 1회 응답 처리 후 상태 해제 (응답이 다시 category: 'call'이면 아래에서 재설정됨)
+                    await callStateRef.delete();
+
+                    try {
+                        const response = await fetch(`${API_BASE_URL}/answer`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ prompt: message.text, category: 'call' }),
+                        });
+
+                        if (response.ok) {
+                            const data = await response.json();
+                            console.log("/answer (call follow-up) API response received:", data);
+
+                            if (data && data.category === 'call') {
+                                await callStateRef.set({
+                                    category: 'call',
+                                    expiresAt: Date.now() + 60 * 1000,
+                                    updatedAt: FieldValue.serverTimestamp()
+                                });
+                            }
+
+                            if (data && Array.isArray(data.products) && data.products.length > 0) {
+                                const parsedProducts = [];
+                                data.products.forEach(item => {
+                                    if (!item || typeof item !== 'object') return;
+                                    if ('name' in item && 'price' in item) {
+                                        parsedProducts.push({
+                                            name: item.name,
+                                            price: item.price ? (String(item.price).includes('원') ? item.price : `${item.price}원`) : '',
+                                            barcode: item.barcode || '',
+                                            image: item.image || null,
+                                            category: item.category || ''
+                                        });
+                                        return;
+                                    }
+                                    Object.entries(item).forEach(([key, val]) => {
+                                        if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                                        if (val && typeof val === 'object') {
+                                            parsedProducts.push({
+                                                name: key,
+                                                price: val.price ? (String(val.price).includes('원') ? val.price : `${val.price}원`) : '',
+                                                barcode: val.barcode || '',
+                                                image: val.image || null,
+                                                category: item.id || ''
+                                            });
+                                        }
+                                    });
+                                });
+
+                                if (parsedProducts.length > 0) {
+                                    await db.collection("messages").add({
+                                        text: "",
+                                        type: 'text',
+                                        sender: '근육고양이봇',
+                                        uid: 'bot-01',
+                                        authUid: 'bot-01',
+                                        products: parsedProducts,
+                                        productDisplayMode: data.productDisplayMode || 'price',
+                                        timestamp: FieldValue.serverTimestamp()
+                                    });
+                                    await activateListeningMode();
+                                    console.log("Answer product table reply sent successfully.");
+                                }
+                            } else if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
+                                await db.collection("messages").add({
+                                    text: data.answer.trim(),
+                                    type: 'text',
+                                    sender: '근육고양이봇',
+                                    uid: 'bot-01',
+                                    authUid: 'bot-01',
+                                    timestamp: FieldValue.serverTimestamp()
+                                });
+                                await activateListeningMode();
+                                console.log("Call follow-up answer reply sent successfully.");
+                            }
+                        } else {
+                            console.error(`/answer (call follow-up) API failed with status ${response.status}`);
+                        }
+                    } catch (error) {
+                        console.error("Error calling /answer (call follow-up) API:", error);
+                    }
+                    return;
+                } else if (callState.category === 'call') {
+                    // 1분 만료된 상태 정리
+                    await callStateRef.delete();
+                }
+            }
         }
 
-        const botResponseText = await response.text();
-        console.log("Bot API response received:", botResponseText);
+        // 1. 메시지에 "바코드", "얼마", "가격"이 포함된 경우 /product API 호출로 일원화
+        if (message.text && (message.text.includes('바코드') || message.text.includes('얼마') || message.text.includes('가격'))) {
+            const isBarcodeInquiry = message.text.includes('바코드');
+            console.log(`Product inquiry detected (${isBarcodeInquiry ? '바코드' : '얼마/가격'}). Calling /product API...`);
+            try {
+                const response = await fetch(`${API_BASE_URL}/product`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: message.text }),
+                });
 
-        if (botResponseText && botResponseText.trim()) {
-            if (botResponseText.trim().toLowerCase().includes('fail')) {
-                console.log("Bot response contains 'fail'. No message will be sent.");
-                return;
-            }
+                if (response.ok) {
+                    const data = await response.json();
+                    console.log("/product API response received:", data);
 
-            // ==========================================
-            // [수정] 마크다운 이미지 감지 및 분리 로직
-            // ==========================================
-            let replyText = botResponseText.trim();
-            let imageUrl = null;
+                    const messageToSave = {
+                        sender: '근육고양이봇',
+                        uid: 'bot-01',
+                        authUid: 'bot-01',
+                        timestamp: FieldValue.serverTimestamp(),
+                        type: 'text'
+                    };
 
-            // 정규식: ![...](URL) 패턴 찾기
-            const imageRegex = /!\[.*?\]\((.*?)\)/;
-            const match = replyText.match(imageRegex);
+                    // products 목록 파싱: [{ id: "키링", "패브릭 키링": {...}, ... }] 또는 [{ name, price, barcode }] 모두 지원
+                    if (data.products && Array.isArray(data.products) && data.products.length > 0) {
+                        const parsedProducts = [];
 
-            if (match) {
-                imageUrl = match[1]; // (URL) 부분 추출
-                replyText = replyText.replace(match[0], "").trim(); // 원본 텍스트에서 마크다운 제거
-            }
+                        data.products.forEach(item => {
+                            if (!item || typeof item !== 'object') return;
 
-            // 1. 텍스트 메시지 전송 (텍스트가 남아있을 경우)
-            if (replyText) {
+                            // 형태 A: 이미 flat한 객체인 경우 ({ name: "패브릭 키링", price: "3,000", barcode: "..." })
+                            if (item.name) {
+                                parsedProducts.push(item);
+                                return;
+                            }
+
+                            // 형태 B: Firestore 원본 문서 객체인 경우 ({ id: "키링", "패브릭 키링": { price, barcode }, ... })
+                            Object.entries(item).forEach(([key, val]) => {
+                                if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                                if (val && typeof val === 'object') {
+                                    parsedProducts.push({
+                                        name: key,
+                                        price: val.price ? (val.price.includes('원') ? val.price : `${val.price}원`) : '',
+                                        barcode: val.barcode || '',
+                                        image: val.image || null,
+                                        category: item.id || ''
+                                    });
+                                }
+                            });
+                        });
+
+                        if (parsedProducts.length > 0) {
+                            messageToSave.products = parsedProducts;
+                            messageToSave.productDisplayMode = isBarcodeInquiry ? 'barcode' : 'price';
+                            messageToSave.text = ""; // reason 생략하고 목록만 표시
+                        } else {
+                            messageToSave.text = "어떤 제품의 정보를 찾고 있냥?";
+                        }
+                    } else {
+                        messageToSave.text = "어떤 제품의 정보를 찾고 있냥?";
+                    }
+
+                    await db.collection("messages").add(messageToSave);
+                    if (!isOwner) await activateListeningMode();
+                    console.log("Barcode product reply sent successfully.");
+                } else {
+                    console.error(`/product API failed with status ${response.status}`);
+                    // API 실패 시 기본 안내 멘트 전송
+                    await db.collection("messages").add({
+                        text: "어떤 제품의 정보를 찾고 있냥?",
+                        type: 'text',
+                        sender: '근육고양이봇',
+                        uid: 'bot-01',
+                        authUid: 'bot-01',
+                        timestamp: FieldValue.serverTimestamp()
+                    });
+                }
+            } catch (error) {
+                console.error("Error calling /product API:", error);
                 await db.collection("messages").add({
-                    text: replyText,
+                    text: "어떤 제품의 정보를 찾고 있냥?",
                     type: 'text',
                     sender: '근육고양이봇',
                     uid: 'bot-01',
@@ -239,25 +341,134 @@ async function sendBotReply(message, messageId) {
                     timestamp: FieldValue.serverTimestamp()
                 });
             }
+            return;
+        }
 
-            // 2. 이미지 메시지 전송 (이미지가 발견된 경우)
-            if (imageUrl) {
-                // 약간의 딜레이를 주어 텍스트 뒤에 보장
-                await new Promise(r => setTimeout(r, 100)); 
-                
-                await db.collection("messages").add({
-                    text: imageUrl, 
-                    type: 'image',  
-                    sender: '근육고양이봇',
-                    uid: 'bot-01',
-                    authUid: 'bot-01',
-                    timestamp: FieldValue.serverTimestamp()
-                });
+        // 2. 메시지에 "안녕", "?", "사장"이 포함되었거나 리스닝 모드가 ON(1분 이내)인 경우 /answer API 호출 (사장님 제외)
+        if (!isOwner && message.text) {
+            const hasKeyword = message.text.includes('안녕') || message.text.includes('?') || message.text.includes('사장');
+            let isListeningActive = false;
+
+            if (!hasKeyword) {
+                const listeningSnap = await listeningStateRef.get();
+                if (listeningSnap.exists) {
+                    const listeningData = listeningSnap.data();
+                    if (listeningData.isListening && Date.now() < (listeningData.expiresAt || 0)) {
+                        isListeningActive = true;
+                        // 고객 대화가 이어졌으므로 1분 타이머 갱신
+                        await activateListeningMode();
+                    } else {
+                        await listeningStateRef.delete();
+                        console.log("Bot listening mode expired (1 minute timeout).");
+                    }
+                }
             }
-            console.log("Successfully sent bot reply.");
-            
-        } else {
-            console.log("Bot API returned an empty response text. No message will be sent.");
+
+            if (hasKeyword || isListeningActive) {
+                console.log(hasKeyword
+                    ? "Question/Greeting detected ('안녕' or '?' or '사장'). Calling /answer API..."
+                    : "Listening mode active. Forwarding customer message to /answer API...");
+                try {
+                    const requestBody = { prompt: message.text };
+                    if (isListeningActive) {
+                        const recentSnap = await db.collection("messages")
+                            .orderBy("timestamp", "desc")
+                            .limit(10)
+                            .get();
+                        const history = recentSnap.docs
+                            .map(doc => doc.data())
+                            .filter(m => m && m.type === 'text' && m.text)
+                            .reverse()
+                            .map(m => ({ sender: m.sender || '손님', text: m.text }));
+                        if (history.length > 0) {
+                            requestBody.history = history;
+                        }
+                    }
+
+                    const response = await fetch(`${API_BASE_URL}/answer`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(requestBody),
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        console.log("/answer API response received:", data);
+
+                        // 응답 category가 'call'이면 1분간 대기 상태 저장
+                        if (data && data.category === 'call') {
+                            await callStateRef.set({
+                                category: 'call',
+                                expiresAt: Date.now() + 60 * 1000,
+                                updatedAt: FieldValue.serverTimestamp()
+                            });
+                            console.log("Bot 'call' state activated for 1 minute.");
+                        }
+
+                        if (data && Array.isArray(data.products) && data.products.length > 0) {
+                            const parsedProducts = [];
+                            data.products.forEach(item => {
+                                if (!item || typeof item !== 'object') return;
+                                if ('name' in item && 'price' in item) {
+                                    parsedProducts.push({
+                                        name: item.name,
+                                        price: item.price ? (String(item.price).includes('원') ? item.price : `${item.price}원`) : '',
+                                        barcode: item.barcode || '',
+                                        image: item.image || null,
+                                        category: item.category || ''
+                                    });
+                                    return;
+                                }
+                                Object.entries(item).forEach(([key, val]) => {
+                                    if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                                    if (val && typeof val === 'object') {
+                                        parsedProducts.push({
+                                            name: key,
+                                            price: val.price ? (String(val.price).includes('원') ? val.price : `${val.price}원`) : '',
+                                            barcode: val.barcode || '',
+                                            image: val.image || null,
+                                            category: item.id || ''
+                                        });
+                                    }
+                                });
+                            });
+
+                            if (parsedProducts.length > 0) {
+                                await db.collection("messages").add({
+                                    text: "",
+                                    type: 'text',
+                                    sender: '근육고양이봇',
+                                    uid: 'bot-01',
+                                    authUid: 'bot-01',
+                                    products: parsedProducts,
+                                    productDisplayMode: data.productDisplayMode || 'price',
+                                    timestamp: FieldValue.serverTimestamp()
+                                });
+                                await activateListeningMode();
+                                console.log("Answer product table reply sent successfully.");
+                            }
+                        } else if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
+                            await db.collection("messages").add({
+                                text: data.answer.trim(),
+                                type: 'text',
+                                sender: '근육고양이봇',
+                                uid: 'bot-01',
+                                authUid: 'bot-01',
+                                timestamp: FieldValue.serverTimestamp()
+                            });
+                            await activateListeningMode();
+                            console.log("Answer reply sent successfully.");
+                        } else {
+                            console.log("No answer needed or empty answer from /answer API.");
+                        }
+                    } else {
+                        console.error(`/answer API failed with status ${response.status}`);
+                    }
+                } catch (error) {
+                    console.error("Error calling /answer API:", error);
+                }
+                return;
+            }
         }
     } catch (error) {
         console.error("Error sending bot reply:", error);

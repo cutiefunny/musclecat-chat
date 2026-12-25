@@ -68,12 +68,14 @@ export default function TestSimulationPage() {
   const [newMessage, setNewMessage] = useState("");
   const [isBotActive, setIsBotActive] = useState(true);
   const [showConfig, setShowConfig] = useState(true);
-  const [backendEnv, setBackendEnv] = useState("local");
+  const [backendEnv, setBackendEnv] = useState(process.env.NODE_ENV === "production" ? "server" : "local");
   const [apiLog, setApiLog] = useState(null); // 💡 API 호출 로그 상태 추가
   const [selectedImageUrl, setSelectedImageUrl] = useState(null); // 💡 이미지 모달 상태 추가
 
   const scrollViewportRef = useRef(null);
   const inputRef = useRef(null);
+  const callStateRef = useRef({ category: null, expiresAt: 0 });
+  const listeningStateRef = useRef({ isListening: false, expiresAt: 0 });
 
   // Auto scroll to bottom
   useEffect(() => {
@@ -111,105 +113,320 @@ export default function TestSimulationPage() {
   };
 
   const simulateBotResponse = async (userText, user) => {
-    const baseUrl = backendEnv === 'local' ? 'http://localhost:8000' : 'https://musclecat.co.kr';
+    if (!isBotActive) return;
 
-    // 메시지에 "얼마" 또는 "가격"이라는 단어가 포함된 경우 제품 정보 API 호출
-    if (userText.includes('얼마') || userText.includes('가격')) {
-      const apiUrl = `${baseUrl}/productinfo`;
+    const baseUrl = backendEnv === 'local' ? 'http://localhost:8787/api' : 'https://musclecat-hono.musclecat.workers.dev/api';
+
+    const activateListeningMode = () => {
+      listeningStateRef.current = { isListening: true, expiresAt: Date.now() + 60 * 1000 };
+    };
+
+    // 0. 'call' 대기 상태 확인 (사장 제외, 1분 이내 다음 대답이면 무조건 /answer 호출)
+    const isOwner = user?.uid === 'owner';
+    if (isOwner) {
+      // 사장님이 대답하면 리스닝 모드 OFF
+      listeningStateRef.current = { isListening: false, expiresAt: 0 };
+      callStateRef.current = { category: null, expiresAt: 0 };
+    }
+    if (!isOwner && callStateRef.current.category === 'call') {
+      if (Date.now() < callStateRef.current.expiresAt) {
+        callStateRef.current = { category: null, expiresAt: 0 };
+        const apiUrl = `${baseUrl}/answer`;
+        const requestBody = { prompt: userText, category: 'call' };
+
+        try {
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            setApiLog({
+              url: apiUrl,
+              method: 'POST',
+              request: requestBody,
+              response: data,
+              status: response.status,
+              timestamp: new Date().toLocaleTimeString()
+            });
+
+            if (data && data.category === 'call') {
+              callStateRef.current = { category: 'call', expiresAt: Date.now() + 60 * 1000 };
+            }
+
+            if (data && Array.isArray(data.products) && data.products.length > 0) {
+              const parsedProducts = [];
+              data.products.forEach(item => {
+                if (!item || typeof item !== 'object') return;
+                if ('name' in item && 'price' in item) {
+                  parsedProducts.push({
+                    name: item.name,
+                    price: item.price ? (String(item.price).includes('원') ? item.price : `${item.price}원`) : '',
+                    barcode: item.barcode || '',
+                    image: item.image || null,
+                    category: item.category || ''
+                  });
+                  return;
+                }
+                Object.entries(item).forEach(([key, val]) => {
+                  if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                  if (val && typeof val === 'object') {
+                    parsedProducts.push({
+                      name: key,
+                      price: val.price ? (String(val.price).includes('원') ? val.price : `${val.price}원`) : '',
+                      barcode: val.barcode || '',
+                      image: val.image || null,
+                      category: item.id || ''
+                    });
+                  }
+                });
+              });
+
+              if (parsedProducts.length > 0) {
+                setMessages(prev => [...prev, {
+                  id: (Date.now() + 1).toString(),
+                  sender: '근육고양이봇',
+                  uid: 'bot-01',
+                  authUid: 'bot-01',
+                  timestamp: new Date(),
+                  text: "",
+                  type: 'text',
+                  products: parsedProducts,
+                  productDisplayMode: data.productDisplayMode || 'price'
+                }]);
+                activateListeningMode();
+              }
+            } else if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
+              const botMsg = {
+                id: (Date.now() + 1).toString(),
+                sender: '근육고양이봇',
+                uid: 'bot-01',
+                authUid: 'bot-01',
+                timestamp: new Date(),
+                text: data.answer.trim(),
+                type: 'text'
+              };
+              setMessages(prev => [...prev, botMsg]);
+              activateListeningMode();
+            }
+          }
+        } catch (error) {
+          console.error("Error calling /answer (call follow-up) API in test:", error);
+        }
+        return;
+      } else {
+        callStateRef.current = { category: null, expiresAt: 0 };
+      }
+    }
+
+    // 메시지에 "바코드", "얼마", "가격"이 포함된 경우 /product API 호출로 일원화
+    if (userText.includes('바코드') || userText.includes('얼마') || userText.includes('가격')) {
+      const isBarcodeInquiry = userText.includes('바코드');
+      const apiUrl = `${baseUrl}/product`;
       const requestBody = { prompt: userText };
 
       try {
-        const productResponse = await fetch(apiUrl, {
+        const response = await fetch(apiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestBody),
         });
 
-        if (productResponse.ok) {
-          const productData = await productResponse.json();
+        if (response.ok) {
+          const data = await response.json();
           setApiLog({
             url: apiUrl,
             method: 'POST',
             request: requestBody,
-            response: productData,
-            status: productResponse.status,
+            response: data,
+            status: response.status,
             timestamp: new Date().toLocaleTimeString()
           });
 
-          if (productData) {
-            const botMsg = {
-              id: (Date.now() + 1).toString(),
-              sender: '근육고양이봇',
-              uid: 'bot-01',
-              authUid: 'bot-01',
-              timestamp: new Date()
-            };
-
-            if (productData.products && Array.isArray(productData.products)) {
-              botMsg.products = productData.products;
-              botMsg.text = productData.text || "";
-              botMsg.type = 'text';
-            } else if (productData.text) {
-              botMsg.text = productData.text;
-              botMsg.type = 'text';
-            }
-
-            if (productData.image) {
-              botMsg.imageUrl = productData.image;
-              botMsg.type = 'photo';
-            }
-
-            if (botMsg.text || botMsg.imageUrl || botMsg.products) {
-              setMessages(prev => [...prev, botMsg]);
-            }
-          }
-        }
-      } catch (error) {
-        console.error("Error calling product info API:", error);
-      }
-      return;
-    }
-
-    if (!isBotActive) return;
-
-    try {
-      let prompt = '넌 근육고양이봇이야. 반말로 짧게 대답해줘. ';
-      prompt += '질문 : ' + userText;
-      const apiUrl = `${baseUrl}/generate`;
-      const requestBody = { prompt };
-
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (response.ok) {
-        const botResponseText = await response.text();
-        setApiLog({
-          url: apiUrl,
-          method: 'POST',
-          request: requestBody,
-          response: botResponseText,
-          status: response.status,
-          timestamp: new Date().toLocaleTimeString()
-        });
-
-        if (botResponseText && botResponseText.trim() && !botResponseText.trim().toLowerCase().includes('fail')) {
           const botMsg = {
             id: (Date.now() + 1).toString(),
-            text: botResponseText.trim(),
             sender: '근육고양이봇',
             uid: 'bot-01',
             authUid: 'bot-01',
             timestamp: new Date(),
+            text: "",
             type: 'text'
           };
+
+          if (data.products && Array.isArray(data.products) && data.products.length > 0) {
+            const parsedProducts = [];
+            data.products.forEach(item => {
+              if (!item || typeof item !== 'object') return;
+              if (item.name) {
+                parsedProducts.push(item);
+                return;
+              }
+              Object.entries(item).forEach(([key, val]) => {
+                if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                if (val && typeof val === 'object') {
+                  parsedProducts.push({
+                    name: key,
+                    price: val.price ? (val.price.includes('원') ? val.price : `${val.price}원`) : '',
+                    barcode: val.barcode || '',
+                    image: val.image || null,
+                    category: item.id || ''
+                  });
+                }
+              });
+            });
+
+            if (parsedProducts.length > 0) {
+              botMsg.products = parsedProducts;
+              botMsg.productDisplayMode = isBarcodeInquiry ? 'barcode' : 'price';
+              botMsg.text = ""; // reason 생략하고 목록만 표시
+            } else {
+              botMsg.text = "어떤 제품의 바코드를 찾고 있냥?";
+            }
+          } else {
+            botMsg.text = "어떤 제품의 바코드를 찾고 있냥?";
+          }
+
           setMessages(prev => [...prev, botMsg]);
+          if (!isOwner) activateListeningMode();
+        } else {
+          // 실패 시 기본 멘트
+          setMessages(prev => [...prev, {
+            id: (Date.now() + 1).toString(),
+            sender: '근육고양이봇',
+            uid: 'bot-01',
+            authUid: 'bot-01',
+            timestamp: new Date(),
+            text: "어떤 제품의 바코드를 찾고 있냥?",
+            type: 'text'
+          }]);
+        }
+      } catch (error) {
+        console.error("Error calling /product API in test:", error);
+        setMessages(prev => [...prev, {
+          id: (Date.now() + 1).toString(),
+          sender: '근육고양이봇',
+          uid: 'bot-01',
+          authUid: 'bot-01',
+          timestamp: new Date(),
+          text: "어떤 제품의 바코드를 찾고 있냥?",
+          type: 'text'
+        }]);
+      }
+      return;
+    }
+
+    // 메시지에 "안녕", "?", "사장"이 포함되었거나 리스닝 모드가 ON(1분 이내)인 경우 /answer API 호출 (사장님 제외)
+    if (!isOwner) {
+      const hasKeyword = userText.includes('안녕') || userText.includes('?') || userText.includes('사장');
+      let isListeningActive = false;
+
+      if (!hasKeyword && listeningStateRef.current.isListening) {
+        if (Date.now() < listeningStateRef.current.expiresAt) {
+          isListeningActive = true;
+          activateListeningMode(); // 고객 대화 시 1분 타이머 갱신
+        } else {
+          listeningStateRef.current = { isListening: false, expiresAt: 0 };
         }
       }
-    } catch (error) {
-      console.error("Error calling bot API:", error);
+
+      if (hasKeyword || isListeningActive) {
+        const apiUrl = `${baseUrl}/answer`;
+        const requestBody = { prompt: userText };
+        if (isListeningActive) {
+          const history = [
+            ...messages.filter(m => m && m.type === 'text' && m.text).map(m => ({ sender: m.sender || '손님', text: m.text })),
+            { sender: user?.displayName || '손님', text: userText }
+          ].slice(-10);
+          if (history.length > 0) {
+            requestBody.history = history;
+          }
+        }
+
+        try {
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            setApiLog({
+              url: apiUrl,
+              method: 'POST',
+              request: requestBody,
+              response: data,
+              status: response.status,
+              timestamp: new Date().toLocaleTimeString()
+            });
+
+            if (data && data.category === 'call') {
+              callStateRef.current = { category: 'call', expiresAt: Date.now() + 60 * 1000 };
+            }
+
+            if (data && Array.isArray(data.products) && data.products.length > 0) {
+              const parsedProducts = [];
+              data.products.forEach(item => {
+                if (!item || typeof item !== 'object') return;
+                if ('name' in item && 'price' in item) {
+                  parsedProducts.push({
+                    name: item.name,
+                    price: item.price ? (String(item.price).includes('원') ? item.price : `${item.price}원`) : '',
+                    barcode: item.barcode || '',
+                    image: item.image || null,
+                    category: item.category || ''
+                  });
+                  return;
+                }
+                Object.entries(item).forEach(([key, val]) => {
+                  if (key === 'id' || key === 'createTime' || key === 'updateTime') return;
+                  if (val && typeof val === 'object') {
+                    parsedProducts.push({
+                      name: key,
+                      price: val.price ? (String(val.price).includes('원') ? val.price : `${val.price}원`) : '',
+                      barcode: val.barcode || '',
+                      image: val.image || null,
+                      category: item.id || ''
+                    });
+                  }
+                });
+              });
+
+              if (parsedProducts.length > 0) {
+                setMessages(prev => [...prev, {
+                  id: (Date.now() + 1).toString(),
+                  sender: '근육고양이봇',
+                  uid: 'bot-01',
+                  authUid: 'bot-01',
+                  timestamp: new Date(),
+                  text: "",
+                  type: 'text',
+                  products: parsedProducts,
+                  productDisplayMode: data.productDisplayMode || 'price'
+                }]);
+                activateListeningMode();
+              }
+            } else if (data && data.needsAnswer !== false && data.answer && data.answer.trim()) {
+              const botMsg = {
+                id: (Date.now() + 1).toString(),
+                sender: '근육고양이봇',
+                uid: 'bot-01',
+                authUid: 'bot-01',
+                timestamp: new Date(),
+                text: data.answer.trim(),
+                type: 'text'
+              };
+              setMessages(prev => [...prev, botMsg]);
+              activateListeningMode();
+            }
+          }
+        } catch (error) {
+          console.error("Error calling /answer API in test:", error);
+        }
+        return;
+      }
     }
   };
 
@@ -300,27 +517,53 @@ export default function TestSimulationPage() {
                                 <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-100">
                                   <tr>
                                     <th className="px-2 py-1.5 whitespace-nowrap">품명</th>
-                                    <th className="px-2 py-1.5 whitespace-nowrap">가격</th>
-                                    <th className="px-2 py-1.5 whitespace-nowrap text-center">바코드</th>
+                                    {msg.productDisplayMode === 'barcode' ? (
+                                      <th className="px-2 py-1.5 whitespace-nowrap text-center">바코드</th>
+                                    ) : (
+                                      <>
+                                        <th className="px-2 py-1.5 whitespace-nowrap">가격</th>
+                                        <th className="px-2 py-1.5 whitespace-nowrap text-center">바코드</th>
+                                      </>
+                                    )}
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
                                   {msg.products.map((p, idx) => (
                                     <tr key={idx} className="hover:bg-gray-50/50 transition-colors">
                                       <td className="px-2 py-2 font-medium text-gray-800">{p.name}</td>
-                                      <td className="px-2 py-2 text-blue-600 font-bold">{p.price}</td>
-                                      <td className="px-2 py-2 text-center text-zinc-900">
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${p.barcode}`;
-                                            setSelectedImageUrl(qrCodeUrl); // 이미지 모달로 QR코드 표시
-                                          }}
-                                          className="text-[10px] bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 rounded border border-zinc-200 font-bold transition-colors"
-                                        >
-                                          바코드
-                                        </button>
-                                      </td>
+                                      {msg.productDisplayMode === 'barcode' ? (
+                                        <td className="px-2 py-2 text-center">
+                                          {p.barcode ? (
+                                            <img
+                                              src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(p.barcode)}`}
+                                              alt={`${p.name} 바코드`}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSelectedImageUrl(`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(p.barcode)}`);
+                                              }}
+                                              className="w-16 h-16 mx-auto object-contain cursor-pointer hover:opacity-80 transition-opacity"
+                                            />
+                                          ) : (
+                                            <span className="text-gray-400">-</span>
+                                          )}
+                                        </td>
+                                      ) : (
+                                        <>
+                                          <td className="px-2 py-2 text-blue-600 font-bold">{p.price}</td>
+                                          <td className="px-2 py-2 text-center text-zinc-900">
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${p.barcode}`;
+                                                setSelectedImageUrl(qrCodeUrl); // 이미지 모달로 QR코드 표시
+                                              }}
+                                              className="text-[10px] bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 rounded border border-zinc-200 font-bold transition-colors"
+                                            >
+                                              바코드
+                                            </button>
+                                          </td>
+                                        </>
+                                      )}
                                     </tr>
                                   ))}
                                 </tbody>
@@ -329,7 +572,7 @@ export default function TestSimulationPage() {
                           )}
 
                         </Card>
-                        <span className="text-[10px] text-gray-500 mb-1">{formatTime(msg.timestamp)}</span>
+                        <span className="text-[10px] text-gray-500 mb-1" suppressHydrationWarning>{formatTime(msg.timestamp)}</span>
                       </div>
                     </div>
 
@@ -441,7 +684,7 @@ export default function TestSimulationPage() {
                 </Button>
               </div>
               <div className="text-[9px] text-zinc-500 font-mono bg-zinc-950 p-2 rounded border border-zinc-800">
-                {backendEnv === 'local' ? 'http://localhost:8000' : 'https://musclecat.co.kr'}
+                {backendEnv === 'local' ? 'http://localhost:8787/api' : 'https://musclecat-hono.musclecat.workers.dev/api'}
               </div>
             </div>
 
