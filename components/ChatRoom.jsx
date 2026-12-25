@@ -31,9 +31,10 @@ import MessageItem from './MessageItem';
 import ImageModal from './ImageModal';
 import EmoticonPicker from './EmoticonPicker';
 import ProfileModal from './ProfileModal';
+import SnowEffect from './SnowEffect';
 
 const ChatRoom = () => {
-  const { authUser, chatUser, users, replyingToMessage, setReplyingToMessage, highlightedMessageId, setHighlightedMessageId, unreadCount } = useChatStore();
+  const { authUser, chatUser, users, replyingToMessage, setReplyingToMessage, highlightedMessageId, setHighlightedMessageId, unreadCount, isSnowActive } = useChatStore();
 
   const { messages, isLoading: isLoadingMore, isInitialLoad, hasMore, loadMore } = useInfiniteScrollMessages();
 
@@ -360,7 +361,8 @@ const ChatRoom = () => {
   let lastMessageDate = null;
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#b2c7dc]">
+    <div className="relative flex flex-col h-full w-full bg-[#b2c7dc]">
+      {isSnowActive && <SnowEffect />}
       <header className="p-4 border-b bg-white flex items-center justify-between shadow-sm z-10">
         <h1 className="text-lg font-bold text-gray-800">근육고양이 채팅방</h1>
         <div className="flex items-center gap-4">

@@ -9,6 +9,8 @@ const useChatStore = create((set) => ({
   isBotActive: true,
   // 💡 [추가] 메시지 모달(답장/삭제) 활성화 상태 (기본값: true)
   isMessageModalActive: true, 
+  // 💡 [추가] 채팅창 눈 내리는 효과 활성화 상태 (기본값: false)
+  isSnowActive: false,
   typingUsers: [],
   replyingToMessage: null,
   highlightedMessageId: null,
@@ -31,6 +33,8 @@ const useChatStore = create((set) => ({
   
   // 💡 [추가] 모달 활성화 상태 변경 액션
   setMessageModalActiveState: (isActive) => set({ isMessageModalActive: isActive }),
+  // 💡 [추가] 눈 내리는 효과 활성화 상태 변경 액션
+  setSnowActiveState: (isActive) => set({ isSnowActive: isActive }),
 
   setTypingUsers: (typingUsers) => set({ typingUsers }),
   setReplyingToMessage: (message) => set({ replyingToMessage: message }),

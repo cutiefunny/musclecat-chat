@@ -45,6 +45,7 @@ const AdminDashboard = ({ user }) => {
     
     // 💡 UI 설정 상태 관리
     const [isMessageModalActive, setIsMessageModalActive] = useState(true);
+    const [isSnowActive, setIsSnowActive] = useState(false);
 
     // 💡 공지사항 상태 관리
     const [notice, setNotice] = useState({ text: "", isVisible: false });
@@ -53,7 +54,14 @@ const AdminDashboard = ({ user }) => {
     // 💡 설정 및 공지사항 구독
     useEffect(() => {
         const unsubscribeUi = subscribeToUiSettings((settings) => {
-            if (settings) setIsMessageModalActive(settings.isMessageModalActive);
+            if (settings) {
+                if (typeof settings.isMessageModalActive !== 'undefined') {
+                    setIsMessageModalActive(settings.isMessageModalActive);
+                }
+                if (typeof settings.isSnowActive !== 'undefined') {
+                    setIsSnowActive(settings.isSnowActive);
+                }
+            }
         });
         
         const unsubscribeNotice = subscribeToNotice((data) => {
@@ -79,6 +87,18 @@ const AdminDashboard = ({ user }) => {
         } catch (error) {
             console.error("설정 업데이트 실패:", error);
             setIsMessageModalActive(!newState); // 실패 시 롤백
+            alert("설정 변경에 실패했습니다.");
+        }
+    };
+
+    const handleToggleSnow = async () => {
+        const newState = !isSnowActive;
+        setIsSnowActive(newState);
+        try {
+            await updateUiSettings({ isSnowActive: newState });
+        } catch (error) {
+            console.error("눈 효과 설정 업데이트 실패:", error);
+            setIsSnowActive(!newState);
             alert("설정 변경에 실패했습니다.");
         }
     };
@@ -138,7 +158,7 @@ const AdminDashboard = ({ user }) => {
                             <ChevronDown className={`h-5 w-5 text-muted-foreground transition-transform duration-200 ${isOpen.settings ? 'rotate-180' : ''}`} />
                         </button>
                         {isOpen.settings && (
-                            <div className="border-t p-6 bg-white">
+                            <div className="border-t p-6 bg-white space-y-6">
                                 <div className="flex items-center justify-between max-w-md">
                                     <div>
                                         <h3 className="font-medium">메시지 답장/삭제 모달</h3>
@@ -150,6 +170,19 @@ const AdminDashboard = ({ user }) => {
                                         className={isMessageModalActive ? "bg-green-600 hover:bg-green-700" : ""}
                                     >
                                         {isMessageModalActive ? "사용 중 (ON)" : "사용 안 함 (OFF)"}
+                                    </Button>
+                                </div>
+                                <div className="flex items-center justify-between max-w-md">
+                                    <div>
+                                        <h3 className="font-medium">채팅창 눈 내리는 효과</h3>
+                                        <p className="text-sm text-gray-500">채팅방 배경에 눈 내리는 애니메이션 활성화</p>
+                                    </div>
+                                    <Button 
+                                        variant={isSnowActive ? "default" : "outline"}
+                                        onClick={handleToggleSnow}
+                                        className={isSnowActive ? "bg-green-600 hover:bg-green-700" : ""}
+                                    >
+                                        {isSnowActive ? "사용 중 (ON)" : "사용 안 함 (OFF)"}
                                     </Button>
                                 </div>
                             </div>
