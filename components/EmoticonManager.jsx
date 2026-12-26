@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PlusCircle, Trash2, Loader2, GripVertical } from 'lucide-react';
 import Image from 'next/image';
-import AnimatedSpriteEmoticon, { isAnimatedEmoticonUrl } from './AnimatedSpriteEmoticon';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
@@ -166,22 +165,14 @@ const EmoticonManager = () => {
                                                 onDragOver={(e) => e.preventDefault()}
                                                 className="relative group p-2 border rounded-lg flex flex-col items-center justify-center aspect-square cursor-grab active:cursor-grabbing"
                                             >
-                                                {category === '애니티콘' || isAnimatedEmoticonUrl(emo.url) ? (
-                                                    <AnimatedSpriteEmoticon
-                                                        src={emo.url}
-                                                        staticLastFrame
-                                                        className="w-full h-full"
-                                                    />
-                                                ) : (
-                                                    <Image
-                                                        src={emo.url}
-                                                        alt={`emoticon-${index}`}
-                                                        width={100}
-                                                        height={100}
-                                                        className="object-contain w-full h-full"
-                                                        unoptimized
-                                                    />
-                                                )}
+                                                <Image
+                                                    src={emo.url}
+                                                    alt={`emoticon-${index}`}
+                                                    width={100}
+                                                    height={100}
+                                                    className="object-contain w-full h-full"
+                                                    unoptimized
+                                                />
                                                 <Button
                                                     variant="destructive"
                                                     size="icon"

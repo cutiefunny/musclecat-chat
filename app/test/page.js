@@ -8,8 +8,6 @@ import { Card } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import AnimatedSpriteEmoticon from "@/components/AnimatedSpriteEmoticon";
 import {
   Camera,
   Smile,
@@ -73,7 +71,6 @@ export default function TestSimulationPage() {
   const [backendEnv, setBackendEnv] = useState(process.env.NODE_ENV === "production" ? "server" : "local");
   const [apiLog, setApiLog] = useState(null); // 💡 API 호출 로그 상태 추가
   const [selectedImageUrl, setSelectedImageUrl] = useState(null); // 💡 이미지 모달 상태 추가
-  const [isEmoticonPickerOpen, setIsEmoticonPickerOpen] = useState(false);
 
   const scrollViewportRef = useRef(null);
   const inputRef = useRef(null);
@@ -505,23 +502,14 @@ export default function TestSimulationPage() {
                         </span>
                       )}
                       <div className={cn("flex items-end gap-1", isMyMessage ? "flex-row-reverse" : "flex-row")}>
-                        {msg.type === "animated-emoticon" && msg.emoticonSrc ? (
-                          <AnimatedSpriteEmoticon
-                            src={msg.emoticonSrc}
-                            cols={4}
-                            rows={2}
-                            fps={8}
-                            className="w-24 h-24"
-                          />
-                        ) : (
-                          <Card className={cn(
-                            'w-fit p-3 rounded-xl break-words whitespace-pre-wrap text-base border-none shadow-sm',
-                            isMyMessage ? 'bg-[#ffe812] text-gray-900 rounded-br-sm' : 'bg-white text-gray-900 rounded-bl-sm'
-                          )}>
-                            {msg.imageUrl && (
-                              <img src={msg.imageUrl} alt="attached" className="max-w-[200px] mb-1 rounded border border-gray-100 object-cover block" />
-                            )}
-                            {msg.text && <div className={cn("leading-snug", msg.products && "mb-3 font-semibold")}>{renderMessageText(msg.text)}</div>}
+                        <Card className={cn(
+                          'w-fit p-3 rounded-xl break-words whitespace-pre-wrap text-base border-none shadow-sm',
+                          isMyMessage ? 'bg-[#ffe812] text-gray-900 rounded-br-sm' : 'bg-white text-gray-900 rounded-bl-sm'
+                        )}>
+                          {msg.imageUrl && (
+                            <img src={msg.imageUrl} alt="attached" className="max-w-[200px] mb-1 rounded border border-gray-100 object-cover block" />
+                          )}
+                          {msg.text && <div className={cn("leading-snug", msg.products && "mb-3 font-semibold")}>{renderMessageText(msg.text)}</div>}
 
                           {msg.products && Array.isArray(msg.products) && (
                             <div className="mt-2 overflow-x-auto rounded-lg border border-gray-100 bg-white shadow-sm overflow-hidden">
@@ -584,7 +572,6 @@ export default function TestSimulationPage() {
                           )}
 
                         </Card>
-                        )}
                         <span className="text-[10px] text-gray-500 mb-1" suppressHydrationWarning>{formatTime(msg.timestamp)}</span>
                       </div>
                     </div>
@@ -623,59 +610,9 @@ export default function TestSimulationPage() {
                   }}
                   rows={1}
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setIsEmoticonPickerOpen((prev) => !prev)}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full size-8"
-                >
+                <Button variant="ghost" size="icon" className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full size-8">
                   <Smile className="size-5 text-gray-500" />
                 </Button>
-                {isEmoticonPickerOpen && (
-                  <div className="absolute bottom-full right-0 mb-2 z-30">
-                    <Card className="w-80 shadow-lg bg-white">
-                      <Tabs defaultValue="test" className="w-full">
-                        <TabsList className="grid w-full grid-cols-1">
-                          <TabsTrigger value="test">test</TabsTrigger>
-                        </TabsList>
-                        <TabsContent value="test">
-                          <ScrollArea className="h-64">
-                            <div className="p-2 grid grid-cols-4 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const newMsg = {
-                                    id: Date.now().toString(),
-                                    text: "",
-                                    emoticonSrc: "/images/animoji_test.png",
-                                    sender: activeUser.displayName,
-                                    uid: activeUser.uid,
-                                    authUid: activeUser.authUid,
-                                    timestamp: new Date(),
-                                    type: "animated-emoticon",
-                                  };
-                                  setMessages((prev) => [...prev, newMsg]);
-                                  setIsEmoticonPickerOpen(false);
-                                }}
-                                className="p-1 rounded-md hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring aspect-square flex items-center justify-center"
-                                title="animoji"
-                              >
-                                <AnimatedSpriteEmoticon
-                                  src="/images/animoji_test.png"
-                                  cols={4}
-                                  rows={2}
-                                  fps={8}
-                                  className="w-16 h-16"
-                                />
-                              </button>
-                            </div>
-                          </ScrollArea>
-                        </TabsContent>
-                      </Tabs>
-                    </Card>
-                  </div>
-                )}
               </div>
               <Button
                 onClick={() => handleSendMessage(newMessage)}

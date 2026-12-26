@@ -16,7 +16,6 @@ import {
 import { Card } from '@/components/ui/card';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import NextImage from 'next/image';
-import AnimatedSpriteEmoticon, { isAnimatedEmoticonUrl } from './AnimatedSpriteEmoticon';
 import { cn, formatKakaoTime } from '@/lib/utils';
 import { MessageSquareReply, CornerDownRight, Smile } from 'lucide-react';
 import { addReaction } from '@/lib/firebase/firebaseService';
@@ -297,11 +296,6 @@ const MessageItem = ({ msg, isMyMessage, showAvatar, onDelete, onImageClick, onR
                     e.stopPropagation();
                     onImageClick(displayImageUrl);
                   }}
-                />
-              ) : msg.isAnimatedEmoticon || isAnimatedEmoticonUrl(displayImageUrl) ? (
-                <AnimatedSpriteEmoticon
-                  src={displayImageUrl}
-                  className="w-full h-full"
                 />
               ) : (
                 <div>

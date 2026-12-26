@@ -8,7 +8,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Image from 'next/image';
 import { Loader2 } from 'lucide-react';
-import AnimatedSpriteEmoticon, { isAnimatedEmoticonUrl } from './AnimatedSpriteEmoticon';
 
 const EmoticonPicker = forwardRef(({ onEmoticonSelect, onClose }, ref) => {
     const [emoticonCategories, setEmoticonCategories] = useState({});
@@ -63,21 +62,13 @@ const EmoticonPicker = forwardRef(({ onEmoticonSelect, onClose }, ref) => {
                                                     className="p-0 rounded-md hover:bg-accent focus:outline-none focus:ring-2 focus:ring-ring aspect-square"
                                                 >
                                                     <div className="relative w-full h-full">
-                                                        {category === '애니티콘' || isAnimatedEmoticonUrl(emo.url) ? (
-                                                            <AnimatedSpriteEmoticon
-                                                                src={emo.url}
-                                                                staticLastFrame
-                                                                className="w-full h-full"
-                                                            />
-                                                        ) : (
-                                                            <Image
-                                                                src={emo.url}
-                                                                alt="emoticon"
-                                                                fill
-                                                                className="object-contain"
-                                                                unoptimized
-                                                            />
-                                                        )}
+                                                        <Image
+                                                            src={emo.url}
+                                                            alt="emoticon"
+                                                            fill
+                                                            className="object-contain"
+                                                            unoptimized
+                                                        />
                                                     </div>
                                                 </button>
                                             ))}

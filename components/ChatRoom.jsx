@@ -315,7 +315,6 @@ const ChatRoom = () => {
     const messageData = {
       text,
       type,
-      ...(imagePayload?.isAnimatedEmoticon ? { isAnimatedEmoticon: true } : {}),
       sender: chatUser.name,
       senderEmail: authUser?.email || null,
       uid: chatUser.uid,
@@ -360,8 +359,7 @@ const ChatRoom = () => {
     setIsEmoticonPickerOpen(false);
     const imagePayload = {
       downloadURL: emoticon.url,
-      storagePath: emoticon.storagePath || null,
-      isAnimatedEmoticon: emoticon.category === '애니티콘',
+      storagePath: emoticon.storagePath || null
     };
     handleSendMessage(null, imagePayload, 'emoticon');
   };
