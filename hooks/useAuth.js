@@ -1,7 +1,7 @@
 // hooks/useAuth.js
 import { useEffect, useState } from 'react';
 // 💡 signInAnonymously 추가
-import { auth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signInAnonymously } from '@/lib/firebase/clientApp';
+import { auth, onAuthStateChanged, signInWithPopup, signInWithRedirect, GoogleAuthProvider, signInAnonymously } from '@/lib/firebase/clientApp';
 // 💡 updateUserProfile 추가
 import { getUserProfile, updateUserProfile } from '@/lib/firebase/firebaseService';
 import useChatStore from '@/store/chat-store';
@@ -47,6 +47,16 @@ export const useAuth = () => {
         try {
             await signInWithPopup(auth, provider);
         } catch (error) {
+            if (error?.code === 'auth/popup-blocked') {
+                try {
+                    await signInWithRedirect(auth, provider);
+                    return;
+                } catch (redirectError) {
+                    console.error("Redirect login failed:", redirectError);
+                    alert("로그인에 실패했습니다.");
+                    return;
+                }
+            }
             console.error("Login failed:", error);
             alert("로그인에 실패했습니다.");
         }
