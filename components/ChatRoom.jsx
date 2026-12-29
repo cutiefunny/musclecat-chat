@@ -5,8 +5,6 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import useChatStore from '@/store/chat-store';
 import { useChatData } from '@/hooks/useChatData';
 import { useInfiniteScrollMessages } from '@/hooks/useInfiniteScrollMessages';
-import { useBot } from '@/hooks/useBot';
-import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { useBotStatus } from '@/hooks/useBotStatus';
 import { useUnreadMessages } from '@/hooks/useUnreadMessages';
 import { useUiSettings } from '@/hooks/useUiSettings';
@@ -63,11 +61,9 @@ const ChatRoom = () => {
   const lastSentMessageRef = useRef({ authUid: null, text: null, imageUrl: null, type: null, timestamp: 0 });
 
   useChatData();
-  useBot();
   useUnreadMessages();
   useUiSettings();
 
-  usePushNotifications();
   useWakeLock();
   const { isBotActive, handleToggleBot } = useBotStatus();
 
